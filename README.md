@@ -55,4 +55,4 @@ ansible-playbook -i rhel-host, -u your-login repair-podman-subids.yml -K \
   --tags podman_rootful
 ```
 
-The rootful play pulls `quay.io/matferna/fw-ee:latest` by default. Set `podman_ee_image` to override the tag, or set `podman_ee_archive` to a root-readable path on the RHEL host to load a saved image. For an archive in your AFS home, use `sudo podman load < "$HOME/fw-ee.tar"` on the host so your login opens the file.
+The rootful play pulls `quay.io/matferna/firewall-ee:latest` by default. Set `podman_ee_image` to override the tag, or set `podman_ee_archive` to a root-readable path on the RHEL host to load a saved image. For an archive in your AFS home, use `sudo podman load < "$HOME/fw-ee.tar"` on the host so your login opens the file.

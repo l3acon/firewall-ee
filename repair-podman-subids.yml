@@ -130,7 +130,7 @@
   tags: [never, podman_rootful]
   vars:
     ansible_remote_tmp: /var/tmp
-    podman_ee_image: quay.io/matferna/fw-ee:latest
+    podman_ee_image: quay.io/matferna/firewall-ee:latest
 
   tasks:
     - name: Verify that the rootful path has root privileges
