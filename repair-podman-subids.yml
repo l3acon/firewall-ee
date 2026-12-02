@@ -1,0 +1,169 @@
+---
+- name: Diagnose and repair rootless Podman ID mappings
+  hosts: all
+  become: false
+  gather_facts: false
+  vars:
+    ansible_remote_tmp: /var/tmp
+    podman_apply: false
+    podman_subid_command:
+      - "{{ ansible_facts.python.executable }}"
+      - -c
+      - "{{ lookup('ansible.builtin.file', playbook_dir + '/files/podman-subids.py') }}"
+      - "{{ podman_uid.stdout }}"
+      - "{{ podman_subuid_start | default('') }}"
+      - "{{ podman_subgid_start | default('') }}"
+    podman_map_command:
+      - podman
+      - unshare
+      - awk
+      - |
+        { print FILENAME, $0 }
+        FILENAME ~ /uid_map$/ && $1 <= 1000 && 1000 < $1 + $3 { uid = 1 }
+        FILENAME ~ /gid_map$/ && $1 <= 12 && 12 < $1 + $3 { gid = 1 }
+        END { print (uid && gid) ? "Required IDs mapped" : "Required IDs missing" }
+      - /proc/self/uid_map
+      - /proc/self/gid_map
+    podman_maps_ready: >-
+      {{ podman_active_maps.rc == 0 and 'Required IDs mapped' in podman_active_maps.stdout_lines }}
+
+  tasks:
+    - name: Check the account used to connect to the host
+      ansible.builtin.command: id -u
+      register: podman_uid
+      changed_when: false
+      check_mode: false
+
+    - name: Require the account that runs rootless Podman
+      ansible.builtin.assert:
+        that: podman_uid.stdout | int > 0
+        fail_msg: Connect as the affected Podman account and omit play-level become.
+
+    - name: Discover the Python interpreter for the host checks
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', 'python']
+
+    - name: Identify the sub-ID provider and validate any proposed allocations
+      ansible.builtin.command:
+        argv: "{{ podman_subid_command }}"
+      register: podman_subid_check
+      changed_when: false
+      check_mode: false
+
+    - name: Read the active UID and GID maps
+      ansible.builtin.command:
+        argv: "{{ podman_map_command }}"
+      register: podman_active_maps
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report the active and configured mappings
+      vars:
+        subids: "{{ podman_subid_check.stdout | from_json }}"
+      ansible.builtin.debug:
+        msg:
+          account: "{{ subids.account }}"
+          owner_uid: "{{ subids.owner_uid }}"
+          local_account: "{{ subids.local_account }}"
+          subid_provider: "{{ subids.provider }}"
+          max_user_namespaces: "{{ subids.namespace_limit }}"
+          active_maps: "{{ podman_active_maps.stdout_lines }}"
+          podman_messages: "{{ podman_active_maps.stderr_lines }}"
+          maps_cover_required_ids: "{{ podman_maps_ready }}"
+          configured_subid_counts: "{{ subids.configured }}"
+          proposed_range_starts: "{{ subids.proposed }}"
+          allocation_notes: "{{ [] if podman_maps_ready else subids.blockers }}"
+
+    - name: Repair an incomplete rootless mapping
+      vars:
+        subids: "{{ podman_subid_check.stdout | from_json }}"
+      when: podman_apply | bool and not ansible_check_mode and not podman_maps_ready
+      block:
+        - name: Require an active user namespace and a way to provide the missing IDs
+          ansible.builtin.assert:
+            that:
+              - subids.namespace_limit | int > 0
+              - podman_active_maps.rc == 0
+              - "'Required IDs missing' in podman_active_maps.stdout_lines"
+              - subids.blockers | length == 0
+            fail_msg: >-
+              {{ ['Check the Podman diagnostics and the sub-ID provider shown above.'] + subids.blockers }}
+
+        - name: Check for running containers before refreshing the namespace
+          ansible.builtin.command:
+            argv: [podman, ps, --quiet]
+          register: podman_running_containers
+          changed_when: false
+
+        - name: Require idle Podman workloads before migration
+          ansible.builtin.assert:
+            that: podman_running_containers.stdout | trim | length == 0
+            fail_msg: Stop this account's Podman workloads during a maintenance window before retrying.
+
+        - name: Add the administrator-assigned subordinate ranges
+          become: true
+          become_user: root
+          ansible.builtin.command:
+            argv: "{{ podman_subid_command + ['--apply'] }}"
+          register: podman_subid_apply
+          changed_when: podman_subid_apply.rc == 0 and (podman_subid_apply.stdout | from_json).added | length > 0
+          when: subids.proposed | length > 0
+
+        - name: Refresh the rootless Podman namespace as the affected account
+          ansible.builtin.command:
+            argv: [podman, system, migrate]
+          changed_when: true
+
+        - name: Verify the new namespace covers the required file owners
+          ansible.builtin.command:
+            argv: "{{ podman_map_command }}"
+          register: podman_updated_maps
+          changed_when: false
+          failed_when: podman_updated_maps.rc != 0 or 'Required IDs mapped' not in podman_updated_maps.stdout_lines
+
+- name: Prepare the firewall image in the root-owned Podman store
+  hosts: all
+  become: true
+  become_user: root
+  gather_facts: false
+  tags: [never, podman_rootful]
+  vars:
+    ansible_remote_tmp: /var/tmp
+    podman_ee_image: quay.io/matferna/fw-ee:latest
+
+  tasks:
+    - name: Verify that the rootful path has root privileges
+      ansible.builtin.command: id -u
+      register: podman_rootful_uid
+      changed_when: false
+      failed_when: podman_rootful_uid.rc != 0 or podman_rootful_uid.stdout != '0'
+      check_mode: false
+
+    - name: Check the root-owned store for the requested image
+      ansible.builtin.command:
+        argv: [podman, image, exists, "{{ podman_ee_image }}"]
+      register: podman_rootful_image
+      changed_when: false
+      failed_when: podman_rootful_image.rc not in [0, 1]
+      check_mode: false
+
+    - name: Populate the root-owned store when the image is absent
+      when: podman_rootful_image.rc == 1 and not ansible_check_mode
+      block:
+        - name: Pull the firewall image from its registry
+          ansible.builtin.command:
+            argv: [podman, pull, "{{ podman_ee_image }}"]
+          changed_when: true
+          when: podman_ee_archive is not defined
+
+        - name: Load the saved image from a root-readable path
+          ansible.builtin.command:
+            argv: [podman, load, -i, "{{ podman_ee_archive }}"]
+          changed_when: true
+          when: podman_ee_archive is defined
+
+        - name: Verify the requested image is present in the root-owned store
+          ansible.builtin.command:
+            argv: [podman, image, exists, "{{ podman_ee_image }}"]
+          changed_when: false
