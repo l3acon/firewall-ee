@@ -12,8 +12,21 @@ dependencies:
     package_pip: ansible-core==2.21.7
   ansible_runner:
     package_pip: ansible-runner==2.4.3
-  galaxy: requirements.yml
-  python: requirements.txt
+  galaxy:
+    collections:
+      - name: check_point.gaia
+        version: '8.0.0'
+      - name: check_point.mgmt
+        version: '7.0.1'
+      - name: paloaltonetworks.panos
+        version: '3.4.2'
+      - name: paloaltonetworks.panos_policy_automation
+        version: '1.4.6'
+      - name: paloaltonetworks.scm
+        version: '0.0.1-beta.1'
+  python:
+    # The SCM collection omits its SDK from its build metadata.
+    - scm-python==0.0.1b4
 
 options:
   package_manager_path: /usr/bin/microdnf

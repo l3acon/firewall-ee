@@ -1,6 +1,6 @@
 # Firewall execution environment
 
-This Ansible execution environment uses Red Hat UBI 9 Minimal and Python 3.12. [requirements.yml](requirements.yml) pins the Check Point Gaia and Management collections and the Palo Alto Networks PAN-OS, PAN-OS Policy Automation, and Strata Cloud Manager collections. The published Strata Cloud Manager collection and its Python SDK are both beta releases.
+This Ansible execution environment uses Red Hat UBI 9 Minimal and Python 3.12. [execution-environment.yml](execution-environment.yml) pins the Check Point Gaia and Management collections, the Palo Alto Networks PAN-OS, PAN-OS Policy Automation, and Strata Cloud Manager collections, and the Strata Cloud Manager Python SDK. The published Strata Cloud Manager collection and its Python SDK are both beta releases.
 
 ## Build
 
