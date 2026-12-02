@@ -1,0 +1,2 @@
+# The SCM collection documents this SDK but does not declare it in its build metadata.
+scm-python==0.0.1b4
